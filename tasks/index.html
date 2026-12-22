@@ -661,7 +661,12 @@ P.addEventListener('click',e=>{
 });
 P.addEventListener('change',e=>{
  const t=e.target;
- if(t.id==='p-due'){editCard(c=>{c.due=t.value||'';addLog(c,c.due?'Due date set to '+fmtD(pd(c.due)):'Due date removed')});return}
+ if(t.id==='p-due'){
+  // The browser reports a change after each part of the date (day, month, each year digit).
+  // Save quietly without redrawing, and skip half-typed years like 0002; the log entry is added on leaving the box.
+  const v=t.value||'';
+  if(v&&+v.slice(0,4)<1900)return;
+  editCard(c=>{c.due=v},false);return}
  if(t.id==='p-repeat'){editCard(c=>{c.repeat=t.value;addLog(c,c.repeat?'Set to repeat: '+(REPEATS.find(r=>r[0]===c.repeat)||['',''])[1].toLowerCase():'Stopped repeating')});return}
  if(t.dataset.ck!=null){const id=t.dataset.ck;editCard(c=>{const i=c.check.find(v=>v.id===id);if(i)i.done=t.checked});return}
  if(t.id==='p-board'){const nb=t.value,nl=boardLists(nb)[0];
@@ -676,6 +681,18 @@ P.addEventListener('input',e=>{
  else if(t.dataset.ci!=null){const iid=t.dataset.ci;deb(()=>{if(cards[id]){const c=clone(cards[id]);const i=c.check.find(x=>x.id===iid);if(i){i.text=v;putCard(c);soft()}}})}
 });
 P.addEventListener('keydown',e=>{if(e.target.id==='p-title'&&e.key==='Enter'){e.preventDefault();e.target.blur()}});
+let dueAtFocus=null;
+P.addEventListener('focusin',e=>{if(e.target.id==='p-due'&&cards[openId])dueAtFocus=cards[openId].due||''});
+P.addEventListener('focusout',e=>{
+ if(e.target.id!=='p-due'||!cards[openId]||dueAtFocus===null)return;
+ const was=dueAtFocus;dueAtFocus=null;
+ const now=cards[openId].due||'';
+ if(now!==was)editCard(c=>addLog(c,now?'Due date set to '+fmtD(pd(now)):'Due date removed'),false);
+ // Update the little "Today / Tomorrow / 13 Dec" label in place rather than redrawing the panel.
+ const row=e.target.parentElement,di=dueInfo(now);let tag=row&&row.querySelector('.due');
+ if(di){if(!tag){tag=document.createElement('span');tag.style.cssText='padding:2px 8px;border-radius:6px';row.appendChild(tag)}tag.className='due '+di.cls;tag.textContent=di.t}
+ else if(tag)tag.remove();
+});
 P.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target;
  if(f.id==='p-addcheck'){const v=$('#p-newcheck').value.trim();if(!v)return;editCard(c=>{c.check.push({id:uid(),text:v,done:false})});$('#p-newcheck').focus()}
@@ -1083,10 +1100,23 @@ async function loadAll(first){
   for(const p in keep)if(keep[p]!==undefined)applyRow(p,keep[p]||null);
   ok.l=ok.c=ok.s=1;status='';
   if(first&&!rows.length)seed();else ensureBoards();
+  fixBadYears();
   if(!tzChecked){tzChecked=true;const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(settings&&settings.tz!==tz)setSettings(()=>{},false)}
   fillType();tabsKey='';soft();refreshPanel();tickRem();
  }catch(e){console.error(e);status='err';soft()}
  clearTimeout(t);loading=false;
+}
+// Repairs due dates saved with a half-typed year (e.g. 0002-01-15): moves each to the next time that day and month comes round.
+let yearsFixed=false;
+function fixBadYears(){
+ if(yearsFixed)return;yearsFixed=true;
+ const today=day0(new Date());let n=0;
+ Object.values(cards).forEach(c0=>{
+  const m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(c0.due||'');if(!m||+m[1]>=1900)return;
+  let d=new Date(today.getFullYear(),+m[2]-1,+m[3]);if(d<today)d=new Date(today.getFullYear()+1,+m[2]-1,+m[3]);
+  const c=clone(c0);c.due=ymd(d);addLog(c,'Due date year repaired to '+fmtD(d)+' '+d.getFullYear());putCard(c);n++;
+ });
+ if(n)toast('Repaired the year on '+plural(n,'due date')+'. Check them in the Calendar.');
 }
 function seed(){
  boardsChecked=true;
